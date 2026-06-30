@@ -166,30 +166,42 @@ class Mpl3DWidget(QtWidgets.QWidget):
     def __init__(self):
         super().__init__()
         layout = QtWidgets.QVBoxLayout(self)
-        self.fig = plt.figure(figsize=(4, 3))
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.fig = plt.figure(figsize=(4, 3), facecolor="white")
+        self.fig.subplots_adjust(left=0.0, right=1.0, bottom=0.0, top=1.0)
         self.canvas = FigureCanvas(self.fig)
         layout.addWidget(self.canvas)
         self.ax = self.fig.add_subplot(111, projection='3d')
-        self.ax.set_xlim(-2, 2)
-        self.ax.set_ylim(-2, 2)
-        self.ax.set_zlim(-2, 2)
-        self.ax.set_xlabel("X 前进")
-        self.ax.set_ylabel("Y 横向")
-        self.ax.set_zlabel("Z 向下")
+        self.style_axes()
         self.box_verts = np.array([
             [-1, -0.5, -0.3], [1, -0.5, -0.3], [1, 0.5, -0.3], [-1, 0.5, -0.3],
             [-1, -0.5, 0.3], [1, -0.5, 0.3], [1, 0.5, 0.3], [-1, 0.5, 0.3]
         ])
         self.draw_box(0, 0, 0)
 
-    def draw_box(self, roll, pitch, yaw):
-        self.ax.clear()
+    def style_axes(self):
         self.ax.set_xlim(-2, 2)
         self.ax.set_ylim(-2, 2)
         self.ax.set_zlim(-2, 2)
-        self.ax.set_xlabel("X")
-        self.ax.set_ylabel("Y")
-        self.ax.set_zlabel("Z")
+        self.ax.set_xlabel("")
+        self.ax.set_ylabel("")
+        self.ax.set_zlabel("")
+        self.ax.set_xticks([])
+        self.ax.set_yticks([])
+        self.ax.set_zticks([])
+        self.ax.grid(False)
+        self.ax.view_init(elev=22, azim=-55)
+        try:
+            self.ax.set_box_aspect((1, 1, 1))
+            for axis in (self.ax.xaxis, self.ax.yaxis, self.ax.zaxis):
+                axis.pane.set_facecolor((0.98, 0.98, 0.98, 0.25))
+                axis.pane.set_edgecolor("#eeeeee")
+        except AttributeError:
+            pass
+
+    def draw_box(self, roll, pitch, yaw):
+        self.ax.clear()
+        self.style_axes()
         r = np.radians(roll)
         p = np.radians(pitch)
         y = np.radians(yaw)
@@ -204,11 +216,94 @@ class Mpl3DWidget(QtWidgets.QWidget):
         ]
         for e in edges:
             pts = verts_rot[e]
-            self.ax.plot3D(pts[:,0], pts[:,1], pts[:,2], "gray")
-        self.ax.quiver(0,0,0,1.5,0,0, color="r", linewidth=2)
-        self.ax.quiver(0,0,0,0,1.5,0, color="g", linewidth=2)
-        self.ax.quiver(0,0,0,0,0,1.5, color="b", linewidth=2)
+            self.ax.plot3D(pts[:,0], pts[:,1], pts[:,2], color="#666666", linewidth=1.4)
+        self.ax.quiver(0,0,0,1.5,0,0, color="#e53935", linewidth=2.2, arrow_length_ratio=0.12)
+        self.ax.quiver(0,0,0,0,1.5,0, color="#43a047", linewidth=2.2, arrow_length_ratio=0.12)
+        self.ax.quiver(0,0,0,0,0,1.5, color="#1e88e5", linewidth=2.2, arrow_length_ratio=0.12)
         self.canvas.draw()
+
+
+class GroundSlopeWidget(QtWidgets.QWidget):
+    def __init__(self):
+        super().__init__()
+        self.roll = 0.0
+        self.pitch = 0.0
+        self.total_tilt = 0.0
+        self.slope_dir = 0.0
+        self.setMinimumHeight(170)
+
+    def update_attitude(self, roll, pitch):
+        self.roll = roll
+        self.pitch = pitch
+        roll_rad = np.radians(roll)
+        pitch_rad = np.radians(pitch)
+        tan_roll = np.tan(roll_rad)
+        tan_pitch = np.tan(pitch_rad)
+        self.total_tilt = np.degrees(np.arctan(np.hypot(tan_roll, tan_pitch)))
+        self.slope_dir = np.degrees(np.arctan2(tan_roll, tan_pitch))
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+
+        rect = self.rect().adjusted(10, 10, -10, -10)
+        painter.fillRect(self.rect(), QtGui.QColor("#ffffff"))
+
+        painter.setPen(QtGui.QPen(QtGui.QColor("#222222")))
+        info_font = painter.font()
+        info_font.setPointSize(12)
+        info_font.setBold(True)
+        painter.setFont(info_font)
+        info_rect = QtCore.QRect(rect.left(), rect.top(), rect.width(), 28)
+        painter.drawText(
+            info_rect,
+            QtCore.Qt.AlignCenter,
+            f"倾斜 {self.total_tilt:.2f}°"
+        )
+
+        plot_rect = rect.adjusted(4, 40, -4, -12)
+        center_y = plot_rect.center().y()
+        center_x = plot_rect.center().x()
+
+        painter.setPen(QtGui.QPen(QtGui.QColor("#d9d9d9"), 1, QtCore.Qt.DashLine))
+        painter.drawLine(plot_rect.left(), center_y, plot_rect.right(), center_y)
+
+        base_font = painter.font()
+        base_font.setPointSize(8)
+        base_font.setBold(False)
+        painter.setFont(base_font)
+        painter.setPen(QtGui.QPen(QtGui.QColor("#777777")))
+        painter.drawText(
+            QtCore.QRect(plot_rect.left(), center_y - 22, plot_rect.width(), 18),
+            QtCore.Qt.AlignCenter,
+            "水平基准"
+        )
+
+        painter.setPen(QtGui.QPen(QtGui.QColor("#eeeeee")))
+        painter.drawRect(plot_rect)
+
+        max_visual_deg = 30.0
+        visual_angle = max(-max_visual_deg, min(max_visual_deg, self.total_tilt))
+        if abs(self.total_tilt) > 1e-6:
+            sign = 1.0 if (self.pitch + self.roll) >= 0 else -1.0
+            visual_angle *= sign
+
+        line_len = plot_rect.width() * 0.78
+        angle_rad = np.radians(visual_angle)
+        dx = np.cos(angle_rad) * line_len / 2
+        dy = np.sin(angle_rad) * line_len / 2
+        p1 = QtCore.QPointF(center_x - dx, center_y + dy)
+        p2 = QtCore.QPointF(center_x + dx, center_y - dy)
+
+        painter.setPen(QtGui.QPen(QtGui.QColor("#1f77b4"), 5, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap))
+        painter.drawLine(p1, p2)
+
+        painter.setBrush(QtGui.QColor("#1f77b4"))
+        painter.setPen(QtCore.Qt.NoPen)
+        painter.drawEllipse(p1, 4, 4)
+        painter.drawEllipse(p2, 4, 4)
+
 
 # ---------------------- PyQt上位机主窗口 ----------------------
 class SensorMainWindow(QtWidgets.QMainWindow):
@@ -270,7 +365,7 @@ class SensorMainWindow(QtWidgets.QMainWindow):
         self.check_auto_range = QtWidgets.QCheckBox("曲线自动跟随")
         self.check_auto_range.setChecked(True)
         self.btn_export = QtWidgets.QPushButton("手动导出CSV")
-        self.btn_snap = QtWidgets.QPushButton("截图曲线")
+        self.btn_snap = QtWidgets.QPushButton("截图图像")
         self.btn_export_bundle = QtWidgets.QPushButton("导出数据+图像")
 
         ctrl_layout.addWidget(QtWidgets.QLabel("COM:"))
@@ -315,15 +410,50 @@ class SensorMainWindow(QtWidgets.QMainWindow):
             data_layout.addWidget(lab)
         main_layout.addLayout(data_layout)
 
-        plot_3d_layout = QtWidgets.QHBoxLayout()
+        self.visual_widget = QtWidgets.QWidget()
+        visual_layout = QtWidgets.QHBoxLayout(self.visual_widget)
+        visual_layout.setContentsMargins(0, 0, 0, 0)
+        visual_layout.setSpacing(12)
+
+        self.plot_group = QtWidgets.QGroupBox("实时曲线")
+        panel_style = (
+            "QGroupBox{font-weight:bold; color:#333; border:1px solid #d8d8d8; "
+            "border-radius:6px; margin-top:8px; background:#ffffff;} "
+            "QGroupBox::title{subcontrol-origin:margin; left:10px; padding:0 4px;}"
+        )
+        self.plot_group.setStyleSheet(panel_style)
+        plot_group_layout = QtWidgets.QVBoxLayout(self.plot_group)
+        plot_group_layout.setContentsMargins(8, 8, 8, 8)
         self.plot_widget = pg.PlotWidget()
         self.plot_widget.showGrid(x=True, y=True, alpha=0.3)
         self.plot_widget.setLabel("left", "角度/温度")
         self.plot_widget.setLabel("bottom", "采样点")
+        plot_group_layout.addWidget(self.plot_widget)
+
+        right_visual_layout = QtWidgets.QVBoxLayout()
+        right_visual_layout.setSpacing(12)
+        self.ground_group = QtWidgets.QGroupBox("地面平整度")
+        self.ground_group.setStyleSheet(panel_style)
+        ground_group_layout = QtWidgets.QVBoxLayout(self.ground_group)
+        ground_group_layout.setContentsMargins(8, 8, 8, 8)
+        self.ground_slope = GroundSlopeWidget()
+        ground_group_layout.addWidget(self.ground_slope)
+
+        self.pose_panel = QtWidgets.QWidget()
+        pose_panel_layout = QtWidgets.QVBoxLayout(self.pose_panel)
+        pose_panel_layout.setContentsMargins(0, 0, 0, 0)
+        pose_panel_layout.setSpacing(2)
+        pose_title = QtWidgets.QLabel("当前传感器姿态参考")
+        pose_title.setStyleSheet("color:#333; font-size:12px; font-weight:bold; padding-left:4px;")
         self.mpl_3d = Mpl3DWidget()
-        plot_3d_layout.addWidget(self.plot_widget, stretch=3)
-        plot_3d_layout.addWidget(self.mpl_3d, stretch=1)
-        main_layout.addLayout(plot_3d_layout)
+        pose_panel_layout.addWidget(pose_title)
+        pose_panel_layout.addWidget(self.mpl_3d)
+
+        right_visual_layout.addWidget(self.ground_group, stretch=4)
+        right_visual_layout.addWidget(self.pose_panel, stretch=3)
+        visual_layout.addWidget(self.plot_group, stretch=4)
+        visual_layout.addLayout(right_visual_layout, stretch=2)
+        main_layout.addWidget(self.visual_widget)
 
         self.log_text = QtWidgets.QTextEdit()
         self.log_text.setReadOnly(True)
@@ -389,9 +519,16 @@ class SensorMainWindow(QtWidgets.QMainWindow):
         else:
             self.log_text.append(f"[{t}] {safe_msg}")
 
+    def show_info(self, title, msg):
+        QtWidgets.QMessageBox.information(self, title, msg)
+
+    def show_warning(self, title, msg):
+        QtWidgets.QMessageBox.warning(self, title, msg)
+
     def require_sensor(self):
         if not self.is_running or self.sensor is None:
             self.log_print("请先打开串口", err=True)
+            self.show_warning("操作提示", "请先打开串口，再执行该操作。")
             return False
         return True
 
@@ -421,17 +558,27 @@ class SensorMainWindow(QtWidgets.QMainWindow):
                 self.log_print(f"开启自动CSV存储，文件：{self.auto_csv_path}")
             except Exception as e:
                 self.log_print(f"创建CSV失败：{str(e)}", err=True)
+                self.show_warning("自动保存失败", f"创建自动保存CSV失败：\n{str(e)}")
+                self.save_enable = False
+                self.check_auto_save.blockSignals(True)
+                self.check_auto_save.setChecked(False)
+                self.check_auto_save.blockSignals(False)
         else:
             self.log_print("关闭自动存储")
 
     def toggle_serial(self):
         if not self.is_running:
             port = self.cb_com.currentText()
+            if not port:
+                self.log_print("未选择串口", err=True)
+                self.show_warning("串口提示", "未检测到可用串口，请检查设备连接后点击“刷新串口”。")
+                return
             try:
                 baud = int(self.baud_edit.text())
                 addr = int(self.addr_edit.text())
             except ValueError:
                 self.log_print("波特率和地址必须是数字", err=True)
+                self.show_warning("参数错误", "波特率和地址必须填写数字。")
                 return
             _, parity = PARITY_OPTIONS[self.cb_parity.currentText()]
             freq_code = FREQ_OPTIONS[self.cb_freq.currentText()]
@@ -446,6 +593,7 @@ class SensorMainWindow(QtWidgets.QMainWindow):
                 self.log_print(f"串口 {port} 打开成功")
             except Exception as e:
                 self.log_print(f"串口打开失败: {str(e)}", err=True)
+                self.show_warning("串口打开失败", f"串口打开失败：\n{str(e)}")
         else:
             self.timer.stop()
             if self.sensor:
@@ -465,9 +613,10 @@ class SensorMainWindow(QtWidgets.QMainWindow):
             self.timer.stop()
             if self.sensor:
                 self.sensor.close()
-                self.sensor = None
+            self.sensor = None
             self.is_running = False
             self.btn_open.setText("打开串口")
+            self.show_warning("串口已断开", f"串口读取异常，已自动断开连接：\n{str(e)}")
             return
 
         if att is None:
@@ -483,6 +632,7 @@ class SensorMainWindow(QtWidgets.QMainWindow):
         self.label_yaw.setText(f"Yaw: {yaw:.3f} °")
         self.label_temp.setText(f"Temp: {temp:.1f} ℃")
         self.mpl_3d.draw_box(roll, pitch, yaw)
+        self.ground_slope.update_attitude(roll, pitch)
 
         self.time_cnt += 1
         self.time_axis.append(self.time_cnt)
@@ -518,8 +668,10 @@ class SensorMainWindow(QtWidgets.QMainWindow):
             self.sensor.set_zero(relative)
             txt = "相对置零" if relative else "绝对置零"
             self.log_print(f"下发{txt}指令完成")
+            self.show_info("操作成功", f"{txt}完成。")
         except Exception as e:
             self.log_print(f"置零失败:{e}", err=True)
+            self.show_warning("操作失败", f"置零失败：\n{e}")
 
     def clear_yaw(self):
         if not self.require_sensor():
@@ -527,8 +679,10 @@ class SensorMainWindow(QtWidgets.QMainWindow):
         try:
             self.sensor.clear_yaw()
             self.log_print("航向角清零完成")
+            self.show_info("操作成功", "航向角清零完成。")
         except Exception as e:
             self.log_print(f"航向清零失败:{e}", err=True)
+            self.show_warning("操作失败", f"航向清零失败：\n{e}")
 
     def read_sensor_addr(self):
         if not self.require_sensor():
@@ -538,8 +692,10 @@ class SensorMainWindow(QtWidgets.QMainWindow):
             self.addr_edit.setText(str(addr))
             self.new_addr_edit.setText(str(addr))
             self.log_print(f"当前传感器地址：{addr}")
+            self.show_info("读取成功", f"当前传感器地址：{addr}")
         except Exception as e:
             self.log_print(f"读取地址失败:{e}", err=True)
+            self.show_warning("读取失败", f"读取地址失败：\n{e}")
 
     def set_sensor_addr(self):
         if not self.require_sensor():
@@ -549,8 +705,10 @@ class SensorMainWindow(QtWidgets.QMainWindow):
             self.sensor.set_address(new_addr)
             self.addr_edit.setText(str(new_addr))
             self.log_print(f"传感器地址已设置为 {new_addr}")
+            self.show_info("设置成功", f"传感器地址已设置为 {new_addr}。")
         except Exception as e:
             self.log_print(f"设置地址失败:{e}", err=True)
+            self.show_warning("设置失败", f"设置地址失败：\n{e}")
 
     def set_sensor_baud(self):
         if not self.require_sensor():
@@ -559,8 +717,10 @@ class SensorMainWindow(QtWidgets.QMainWindow):
             baudrate = int(self.baud_edit.text())
             self.sensor.set_baudrate(baudrate)
             self.log_print(f"传感器波特率已设置为 {baudrate}，重新上电或重连后按新波特率通信")
+            self.show_info("设置成功", f"传感器波特率已设置为 {baudrate}。\n请重新上电或重连后按新波特率通信。")
         except Exception as e:
             self.log_print(f"设置波特率失败:{e}", err=True)
+            self.show_warning("设置失败", f"设置波特率失败：\n{e}")
 
     def set_sensor_parity(self):
         if not self.require_sensor():
@@ -569,8 +729,10 @@ class SensorMainWindow(QtWidgets.QMainWindow):
             format_code, _ = PARITY_OPTIONS[self.cb_parity.currentText()]
             self.sensor.set_parity_format(format_code)
             self.log_print(f"通讯字符格式已设置为 {self.cb_parity.currentText()}，重新上电后生效")
+            self.show_info("设置成功", f"通讯字符格式已设置为 {self.cb_parity.currentText()}。\n重新上电后生效。")
         except Exception as e:
             self.log_print(f"设置校验格式失败:{e}", err=True)
+            self.show_warning("设置失败", f"设置校验格式失败：\n{e}")
 
     def set_sensor_freq(self):
         if not self.require_sensor():
@@ -579,8 +741,10 @@ class SensorMainWindow(QtWidgets.QMainWindow):
             freq_code = FREQ_OPTIONS[self.cb_freq.currentText()]
             self.sensor.set_freq(freq_code)
             self.log_print(f"输出频率已设置为 {self.cb_freq.currentText()}")
+            self.show_info("设置成功", f"输出频率已设置为 {self.cb_freq.currentText()}。")
         except Exception as e:
             self.log_print(f"设置输出频率失败:{e}", err=True)
+            self.show_warning("设置失败", f"设置输出频率失败：\n{e}")
 
     def write_cache_csv(self, path):
         with open(path, "w", encoding="utf-8-sig", newline="") as f:
@@ -595,9 +759,21 @@ class SensorMainWindow(QtWidgets.QMainWindow):
                     self.data_cache["temp"][i]
                 ])
 
+    def save_display_images(self, save_dir):
+        curve_path = os.path.join(save_dir, "姿态曲线.png")
+        slope_path = os.path.join(save_dir, "地面平整度.png")
+        curve_pix = self.plot_group.grab()
+        slope_pix = self.ground_group.grab()
+        if not curve_pix.save(curve_path):
+            raise RuntimeError("姿态曲线截图保存失败")
+        if not slope_pix.save(slope_path):
+            raise RuntimeError("地面平整度截图保存失败")
+        return curve_path, slope_path
+
     def export_csv(self):
         if len(self.time_axis) == 0:
             self.log_print("无数据可导出", err=True)
+            self.show_warning("导出提示", "当前还没有采集数据，无法导出CSV。")
             return
         save_dir = self.make_save_dir("手动导出")
         default_name = os.path.join(save_dir, "sensor_export.csv")
@@ -609,36 +785,42 @@ class SensorMainWindow(QtWidgets.QMainWindow):
         try:
             self.write_cache_csv(path)
             self.log_print(f"手动导出成功：{path}")
+            self.show_info("保存成功", f"CSV已保存：\n{path}")
         except Exception as e:
             self.log_print(f"导出CSV失败:{str(e)}", err=True)
+            self.show_warning("保存失败", f"导出CSV失败：\n{str(e)}")
 
     def save_plot_img(self):
-        save_dir = self.make_save_dir("截图曲线")
-        default_img = os.path.join(save_dir, "姿态曲线.png")
-        path, _ = QtWidgets.QFileDialog.getSaveFileName(
-            self, "保存曲线截图", default_img, "PNG图片(*.png)"
-        )
-        if not path:
-            return
-        pix = self.plot_widget.grab()
-        pix.save(path)
-        self.log_print(f"曲线截图保存成功：{path}")
+        save_dir = self.make_save_dir("截图图像")
+        try:
+            curve_path, slope_path = self.save_display_images(save_dir)
+            self.log_print(f"图像截图保存成功：{curve_path}，{slope_path}")
+            self.show_info(
+                "保存成功",
+                f"图像已保存：\n{curve_path}\n{slope_path}"
+            )
+        except Exception as e:
+            self.log_print(f"图像截图保存失败:{str(e)}", err=True)
+            self.show_warning("保存失败", f"图像截图保存失败：\n{str(e)}")
 
     def export_data_and_image(self):
         if len(self.time_axis) == 0:
             self.log_print("无数据可导出", err=True)
+            self.show_warning("导出提示", "当前还没有采集数据，无法导出数据和图像。")
             return
         save_dir = self.make_save_dir("数据图像导出")
         csv_path = os.path.join(save_dir, "sensor_export.csv")
-        img_path = os.path.join(save_dir, "姿态曲线.png")
         try:
             self.write_cache_csv(csv_path)
-            pix = self.plot_widget.grab()
-            if not pix.save(img_path):
-                raise RuntimeError("曲线截图保存失败")
+            curve_path, slope_path = self.save_display_images(save_dir)
             self.log_print(f"数据和图像导出成功：{save_dir}")
+            self.show_info(
+                "保存成功",
+                f"数据和图像已保存：\n{csv_path}\n{curve_path}\n{slope_path}"
+            )
         except Exception as e:
             self.log_print(f"导出数据和图像失败:{str(e)}", err=True)
+            self.show_warning("保存失败", f"导出数据和图像失败：\n{str(e)}")
 
     def closeEvent(self, event):
         if self.sensor:
