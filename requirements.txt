@@ -1,0 +1,6 @@
+pyserial
+crcmod
+pyqtgraph
+PyQt5
+matplotlib
+numpy
