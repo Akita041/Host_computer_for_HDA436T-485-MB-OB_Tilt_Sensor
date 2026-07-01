@@ -305,6 +305,18 @@ class GroundSlopeWidget(QtWidgets.QWidget):
         painter.drawEllipse(p2, 4, 4)
 
 
+def calc_signed_ground_tilt(roll, pitch):
+    roll_rad = np.radians(roll)
+    pitch_rad = np.radians(pitch)
+    tan_roll = np.tan(roll_rad)
+    tan_pitch = np.tan(pitch_rad)
+    total_tilt = np.degrees(np.arctan(np.hypot(tan_roll, tan_pitch)))
+    if total_tilt <= 1e-6:
+        return 0.0
+    sign_source = pitch if abs(pitch) >= abs(roll) else roll
+    return total_tilt if sign_source >= 0 else -total_tilt
+
+
 # ---------------------- PyQt上位机主窗口 ----------------------
 class SensorMainWindow(QtWidgets.QMainWindow):
     def __init__(self):
@@ -318,7 +330,7 @@ class SensorMainWindow(QtWidgets.QMainWindow):
 
         self.sensor = None
         self.is_running = False
-        self.data_cache = {"time": [], "roll": [], "pitch": [], "yaw": [], "temp": []}
+        self.data_cache = {"time": [], "roll": [], "pitch": [], "yaw": [], "temp": [], "ground_tilt": []}
         self.max_point = 800
         self.time_axis = []
         self.time_cnt = 0
@@ -435,20 +447,32 @@ class SensorMainWindow(QtWidgets.QMainWindow):
         right_visual_layout.setSpacing(12)
         self.ground_group = QtWidgets.QGroupBox("地面平整度")
         self.ground_group.setStyleSheet(panel_style)
-        ground_group_layout = QtWidgets.QVBoxLayout(self.ground_group)
+        ground_group_layout = QtWidgets.QHBoxLayout(self.ground_group)
         ground_group_layout.setContentsMargins(8, 8, 8, 8)
-        self.ground_slope = GroundSlopeWidget()
-        ground_group_layout.addWidget(self.ground_slope)
+        ground_group_layout.setSpacing(10)
+        self.ground_profile_widget = pg.PlotWidget()
+        self.ground_profile_widget.showGrid(x=True, y=True, alpha=0.3)
+        self.ground_profile_widget.setLabel("left", "倾角(°)")
+        self.ground_profile_widget.setLabel("bottom", "采样点")
+        self.ground_profile_widget.setYRange(-30, 30)
+        self.ground_profile_widget.addLine(y=0, pen=pg.mkPen("#999999", width=1, style=QtCore.Qt.DashLine))
+        ground_group_layout.addWidget(self.ground_profile_widget)
 
         self.pose_panel = QtWidgets.QWidget()
         pose_panel_layout = QtWidgets.QVBoxLayout(self.pose_panel)
         pose_panel_layout.setContentsMargins(0, 0, 0, 0)
-        pose_panel_layout.setSpacing(2)
+        pose_panel_layout.setSpacing(6)
         pose_title = QtWidgets.QLabel("当前传感器姿态参考")
         pose_title.setStyleSheet("color:#333; font-size:12px; font-weight:bold; padding-left:4px;")
+        pose_body_layout = QtWidgets.QHBoxLayout()
+        pose_body_layout.setContentsMargins(0, 0, 0, 0)
+        pose_body_layout.setSpacing(10)
+        self.ground_slope = GroundSlopeWidget()
         self.mpl_3d = Mpl3DWidget()
+        pose_body_layout.addWidget(self.ground_slope, stretch=1)
+        pose_body_layout.addWidget(self.mpl_3d, stretch=1)
         pose_panel_layout.addWidget(pose_title)
-        pose_panel_layout.addWidget(self.mpl_3d)
+        pose_panel_layout.addLayout(pose_body_layout)
 
         right_visual_layout.addWidget(self.ground_group, stretch=4)
         right_visual_layout.addWidget(self.pose_panel, stretch=3)
@@ -511,6 +535,18 @@ class SensorMainWindow(QtWidgets.QMainWindow):
         self.curve_yaw = self.plot_widget.plot(pen=pg.mkPen("#3333ff", width=2), name="Yaw航向")
         self.curve_temp = self.plot_widget.plot(pen=pg.mkPen("#ffcc00", width=2), name="温度")
         self.plot_widget.addLegend()
+        self.curve_ground_tilt = self.ground_profile_widget.plot(
+            pen=pg.mkPen("#1f77b4", width=2),
+            name="地面倾角"
+        )
+
+    def update_ground_profile_range(self):
+        if not self.data_cache["ground_tilt"]:
+            self.ground_profile_widget.setYRange(-30, 30)
+            return
+        max_abs = max(abs(v) for v in self.data_cache["ground_tilt"])
+        y_limit = max(5.0, min(90.0, max_abs * 1.15))
+        self.ground_profile_widget.setYRange(-y_limit, y_limit)
 
     def log_print(self, msg, err=False):
         t = datetime.now().strftime("%H:%M:%S")
@@ -555,7 +591,7 @@ class SensorMainWindow(QtWidgets.QMainWindow):
                 with open(self.auto_csv_path, "a", encoding="utf-8-sig", newline="") as f:
                     wr = csv.writer(f)
                     if not file_exist:
-                        wr.writerow(["time", "sample_idx", "roll(°)", "pitch(°)", "yaw(°)", "temp(℃)"])
+                        wr.writerow(["time", "sample_idx", "roll(°)", "pitch(°)", "yaw(°)", "temp(℃)", "ground_tilt(°)"])
                 self.log_print(f"开启自动CSV存储，文件：{self.auto_csv_path}")
             except Exception as e:
                 self.log_print(f"创建CSV失败：{str(e)}", err=True)
@@ -627,6 +663,7 @@ class SensorMainWindow(QtWidgets.QMainWindow):
         pitch = att["pitch"]
         yaw = att["yaw"]
         temp = att["temp"]
+        ground_tilt = calc_signed_ground_tilt(roll, pitch)
         sample_time = datetime.now()
         sample_time_text = sample_time.strftime("%Y-%m-%d %H:%M:%S")
 
@@ -645,6 +682,7 @@ class SensorMainWindow(QtWidgets.QMainWindow):
         self.data_cache["pitch"].append(pitch)
         self.data_cache["yaw"].append(yaw)
         self.data_cache["temp"].append(temp)
+        self.data_cache["ground_tilt"].append(ground_tilt)
         if len(self.time_axis) > self.max_point:
             self.time_axis.pop(0)
             self.data_cache["time"].pop(0)
@@ -652,17 +690,20 @@ class SensorMainWindow(QtWidgets.QMainWindow):
             self.data_cache["pitch"].pop(0)
             self.data_cache["yaw"].pop(0)
             self.data_cache["temp"].pop(0)
+            self.data_cache["ground_tilt"].pop(0)
         self.curve_roll.setData(self.time_axis, self.data_cache["roll"])
         self.curve_pitch.setData(self.time_axis, self.data_cache["pitch"])
         self.curve_yaw.setData(self.time_axis, self.data_cache["yaw"])
         self.curve_temp.setData(self.time_axis, self.data_cache["temp"])
+        self.curve_ground_tilt.setData(self.time_axis, self.data_cache["ground_tilt"])
+        self.update_ground_profile_range()
         if self.check_auto_range.isChecked():
             self.plot_widget.autoRange()
 
         if self.save_enable:
             try:
                 with open(self.auto_csv_path, "a", encoding="utf-8-sig", newline="") as f:
-                    csv.writer(f).writerow([sample_time_text, self.time_cnt, roll, pitch, yaw, temp])
+                    csv.writer(f).writerow([sample_time_text, self.time_cnt, roll, pitch, yaw, temp, ground_tilt])
             except Exception as e:
                 self.log_print(f"自动写入CSV失败：{str(e)}", err=True)
 
@@ -754,7 +795,7 @@ class SensorMainWindow(QtWidgets.QMainWindow):
     def write_cache_csv(self, path):
         with open(path, "w", encoding="utf-8-sig", newline="") as f:
             wr = csv.writer(f)
-            wr.writerow(["time", "sample_idx", "roll(°)", "pitch(°)", "yaw(°)", "temp(℃)"])
+            wr.writerow(["time", "sample_idx", "roll(°)", "pitch(°)", "yaw(°)", "temp(℃)", "ground_tilt(°)"])
             for i in range(len(self.time_axis)):
                 wr.writerow([
                     self.data_cache["time"][i],
@@ -762,14 +803,15 @@ class SensorMainWindow(QtWidgets.QMainWindow):
                     self.data_cache["roll"][i],
                     self.data_cache["pitch"][i],
                     self.data_cache["yaw"][i],
-                    self.data_cache["temp"][i]
+                    self.data_cache["temp"][i],
+                    self.data_cache["ground_tilt"][i]
                 ])
 
     def save_display_images(self, save_dir):
         curve_path = os.path.join(save_dir, "姿态曲线.png")
         slope_path = os.path.join(save_dir, "地面平整度.png")
         curve_pix = self.plot_group.grab()
-        slope_pix = self.ground_group.grab()
+        slope_pix = self.ground_profile_widget.grab()
         if not curve_pix.save(curve_path):
             raise RuntimeError("姿态曲线截图保存失败")
         if not slope_pix.save(slope_path):
