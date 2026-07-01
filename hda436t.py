@@ -318,7 +318,7 @@ class SensorMainWindow(QtWidgets.QMainWindow):
 
         self.sensor = None
         self.is_running = False
-        self.data_cache = {"roll": [], "pitch": [], "yaw": [], "temp": []}
+        self.data_cache = {"time": [], "roll": [], "pitch": [], "yaw": [], "temp": []}
         self.max_point = 800
         self.time_axis = []
         self.time_cnt = 0
@@ -405,7 +405,8 @@ class SensorMainWindow(QtWidgets.QMainWindow):
         self.label_pitch = QtWidgets.QLabel("Pitch: ---.--- °")
         self.label_yaw = QtWidgets.QLabel("Yaw: ---.--- °")
         self.label_temp = QtWidgets.QLabel("Temp: --.- ℃")
-        for lab in [self.label_roll, self.label_pitch, self.label_yaw, self.label_temp]:
+        self.label_time = QtWidgets.QLabel("Time: ---------- --:--:--")
+        for lab in [self.label_roll, self.label_pitch, self.label_yaw, self.label_temp, self.label_time]:
             lab.setStyleSheet("font-size:14px; font-weight:bold; padding:6px")
             data_layout.addWidget(lab)
         main_layout.addLayout(data_layout)
@@ -554,7 +555,7 @@ class SensorMainWindow(QtWidgets.QMainWindow):
                 with open(self.auto_csv_path, "a", encoding="utf-8-sig", newline="") as f:
                     wr = csv.writer(f)
                     if not file_exist:
-                        wr.writerow(["time_ms", "roll(°)", "pitch(°)", "yaw(°)", "temp(℃)"])
+                        wr.writerow(["time", "sample_idx", "roll(°)", "pitch(°)", "yaw(°)", "temp(℃)"])
                 self.log_print(f"开启自动CSV存储，文件：{self.auto_csv_path}")
             except Exception as e:
                 self.log_print(f"创建CSV失败：{str(e)}", err=True)
@@ -626,22 +627,27 @@ class SensorMainWindow(QtWidgets.QMainWindow):
         pitch = att["pitch"]
         yaw = att["yaw"]
         temp = att["temp"]
+        sample_time = datetime.now()
+        sample_time_text = sample_time.strftime("%Y-%m-%d %H:%M:%S")
 
         self.label_roll.setText(f"Roll: {roll:.3f} °")
         self.label_pitch.setText(f"Pitch: {pitch:.3f} °")
         self.label_yaw.setText(f"Yaw: {yaw:.3f} °")
         self.label_temp.setText(f"Temp: {temp:.1f} ℃")
+        self.label_time.setText(f"Time: {sample_time_text}")
         self.mpl_3d.draw_box(roll, pitch, yaw)
         self.ground_slope.update_attitude(roll, pitch)
 
         self.time_cnt += 1
         self.time_axis.append(self.time_cnt)
+        self.data_cache["time"].append(sample_time_text)
         self.data_cache["roll"].append(roll)
         self.data_cache["pitch"].append(pitch)
         self.data_cache["yaw"].append(yaw)
         self.data_cache["temp"].append(temp)
         if len(self.time_axis) > self.max_point:
             self.time_axis.pop(0)
+            self.data_cache["time"].pop(0)
             self.data_cache["roll"].pop(0)
             self.data_cache["pitch"].pop(0)
             self.data_cache["yaw"].pop(0)
@@ -654,10 +660,9 @@ class SensorMainWindow(QtWidgets.QMainWindow):
             self.plot_widget.autoRange()
 
         if self.save_enable:
-            ts = int(time.time()*1000)
             try:
                 with open(self.auto_csv_path, "a", encoding="utf-8-sig", newline="") as f:
-                    csv.writer(f).writerow([ts, roll, pitch, yaw, temp])
+                    csv.writer(f).writerow([sample_time_text, self.time_cnt, roll, pitch, yaw, temp])
             except Exception as e:
                 self.log_print(f"自动写入CSV失败：{str(e)}", err=True)
 
@@ -749,9 +754,10 @@ class SensorMainWindow(QtWidgets.QMainWindow):
     def write_cache_csv(self, path):
         with open(path, "w", encoding="utf-8-sig", newline="") as f:
             wr = csv.writer(f)
-            wr.writerow(["sample_idx", "roll(°)", "pitch(°)", "yaw(°)", "temp(℃)"])
+            wr.writerow(["time", "sample_idx", "roll(°)", "pitch(°)", "yaw(°)", "temp(℃)"])
             for i in range(len(self.time_axis)):
                 wr.writerow([
+                    self.data_cache["time"][i],
                     self.time_axis[i],
                     self.data_cache["roll"][i],
                     self.data_cache["pitch"][i],
