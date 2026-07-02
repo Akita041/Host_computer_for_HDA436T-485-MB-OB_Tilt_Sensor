@@ -369,6 +369,9 @@ class CsvExportWorker(QtCore.QObject):
 
 # ---------------------- PyQt上位机主窗口 ----------------------
 class SensorMainWindow(QtWidgets.QMainWindow):
+    csv_export_finished = QtCore.pyqtSignal(object, str, int)
+    csv_export_failed = QtCore.pyqtSignal(object, str)
+
     def __init__(self):
         super().__init__()
         # 窗口图标
@@ -399,6 +402,8 @@ class SensorMainWindow(QtWidgets.QMainWindow):
         self.init_ui()
         self.init_plot()
         self.bind_plot_event()
+        self.csv_export_finished.connect(self.on_csv_export_finished)
+        self.csv_export_failed.connect(self.on_csv_export_failed)
         self.timer = QtCore.QTimer()
         self.timer.setInterval(50)
         self.timer.timeout.connect(self.update_data)
@@ -580,7 +585,7 @@ class SensorMainWindow(QtWidgets.QMainWindow):
         # 双击画布恢复自动适配
         if ev.double():
             self.check_auto_range.setChecked(True)
-            self.plot_widget.autoRange()
+            self.update_plot_ranges()
 
     def refresh_com(self):
         self.cb_com.clear()
@@ -607,6 +612,44 @@ class SensorMainWindow(QtWidgets.QMainWindow):
         max_abs = max(abs(v) for v in self.data_cache["ground_tilt"])
         y_limit = max(5.0, min(90.0, max_abs * 1.15))
         self.ground_profile_widget.setYRange(-y_limit, y_limit)
+
+    def update_main_plot_range(self):
+        if not self.time_axis:
+            self.plot_widget.setXRange(0, 1, padding=0)
+            self.plot_widget.setYRange(-1, 1, padding=0)
+            return
+
+        visible_values = []
+        for key in ("roll", "pitch", "yaw", "temp"):
+            visible_values.extend(self.data_cache[key])
+        if not visible_values:
+            return
+
+        y_min = min(visible_values)
+        y_max = max(visible_values)
+        if abs(y_max - y_min) < 1e-9:
+            pad = max(1.0, abs(y_max) * 0.1)
+        else:
+            pad = max(1.0, (y_max - y_min) * 0.08)
+        self.plot_widget.setXRange(self.time_axis[0], self.time_axis[-1], padding=0.02)
+        self.plot_widget.setYRange(y_min - pad, y_max + pad, padding=0)
+
+    def update_plot_ranges(self):
+        self.update_main_plot_range()
+        if self.time_axis:
+            self.ground_profile_widget.setXRange(self.time_axis[0], self.time_axis[-1], padding=0.02)
+        else:
+            self.ground_profile_widget.setXRange(0, 1, padding=0)
+        self.update_ground_profile_range()
+
+    def make_default_save_path(self, action_name, filename):
+        timestamp = datetime.now().strftime("%Y-%m-%d-%H-%M-%S")
+        return os.path.join(self.data_root, f"{timestamp}-{action_name}", filename)
+
+    def ensure_parent_dir(self, path):
+        parent_dir = os.path.dirname(os.path.abspath(path))
+        if parent_dir:
+            os.makedirs(parent_dir, exist_ok=True)
 
     def log_print(self, msg, err=False):
         t = datetime.now().strftime("%H:%M:%S")
@@ -749,11 +792,8 @@ class SensorMainWindow(QtWidgets.QMainWindow):
         self.curve_yaw.setData(self.time_axis, self.data_cache["yaw"])
         self.curve_temp.setData(self.time_axis, self.data_cache["temp"])
         self.curve_ground_tilt.setData(self.time_axis, self.data_cache["ground_tilt"])
-        self.update_ground_profile_range()
-        if self.time_axis:
-            self.ground_profile_widget.setXRange(self.time_axis[0], self.time_axis[-1], padding=0.02)
         if self.check_auto_range.isChecked():
-            self.plot_widget.autoRange()
+            self.update_plot_ranges()
 
         if self.save_enable:
             try:
@@ -892,37 +932,27 @@ class SensorMainWindow(QtWidgets.QMainWindow):
 
     def save_csv_async(self, path, success_title, success_message, error_title):
         if self.csv_export_jobs:
+            self.log_print("已有CSV后台保存任务未完成", err=True)
             self.show_warning("正在保存", "CSV后台保存尚未完成，请等待当前保存完成后再操作。")
             return False
+        self.ensure_parent_dir(path)
         source_path, byte_count, row_count = self.make_full_csv_snapshot()
         thread = QtCore.QThread(self)
         worker = CsvExportWorker(path, source_path, byte_count, row_count)
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
-        job = {"thread": thread, "worker": worker}
+        job = {
+            "thread": thread,
+            "worker": worker,
+            "success_title": success_title,
+            "success_message": success_message,
+            "error_title": error_title,
+        }
 
-        def on_finished(saved_path, row_count):
-            self.log_print(f"CSV异步保存成功：{saved_path}，共 {row_count} 条")
-            if job in self.csv_export_jobs:
-                self.csv_export_jobs.remove(job)
-            if thread in self.csv_export_threads:
-                self.csv_export_threads.remove(thread)
-            self.set_save_buttons_enabled(True)
-            thread.quit()
-            self.show_info(success_title, success_message(saved_path, row_count))
-
-        def on_failed(error_msg):
-            self.log_print(f"CSV异步保存失败:{error_msg}", err=True)
-            if job in self.csv_export_jobs:
-                self.csv_export_jobs.remove(job)
-            if thread in self.csv_export_threads:
-                self.csv_export_threads.remove(thread)
-            self.set_save_buttons_enabled(True)
-            thread.quit()
-            self.show_warning(error_title, f"CSV保存失败：\n{error_msg}")
-
-        worker.finished.connect(on_finished)
-        worker.failed.connect(on_failed)
+        worker.finished.connect(
+            lambda saved_path, saved_rows: self.csv_export_finished.emit(job, saved_path, saved_rows)
+        )
+        worker.failed.connect(lambda error_msg: self.csv_export_failed.emit(job, error_msg))
         thread.finished.connect(worker.deleteLater)
         thread.finished.connect(thread.deleteLater)
         self.csv_export_threads.append(thread)
@@ -931,6 +961,32 @@ class SensorMainWindow(QtWidgets.QMainWindow):
         thread.start()
         self.log_print(f"开始后台保存CSV：{path}，共 {row_count} 条")
         return True
+
+    @QtCore.pyqtSlot(object, str, int)
+    def on_csv_export_finished(self, job, saved_path, row_count):
+        thread = job.get("thread")
+        self.log_print(f"CSV异步保存成功：{saved_path}，共 {row_count} 条")
+        if job in self.csv_export_jobs:
+            self.csv_export_jobs.remove(job)
+        if thread in self.csv_export_threads:
+            self.csv_export_threads.remove(thread)
+        self.set_save_buttons_enabled(True)
+        if thread is not None:
+            thread.quit()
+        self.show_info(job["success_title"], job["success_message"](saved_path, row_count))
+
+    @QtCore.pyqtSlot(object, str)
+    def on_csv_export_failed(self, job, error_msg):
+        thread = job.get("thread")
+        self.log_print(f"CSV异步保存失败:{error_msg}", err=True)
+        if job in self.csv_export_jobs:
+            self.csv_export_jobs.remove(job)
+        if thread in self.csv_export_threads:
+            self.csv_export_threads.remove(thread)
+        self.set_save_buttons_enabled(True)
+        if thread is not None:
+            thread.quit()
+        self.show_warning(job["error_title"], f"CSV保存失败：\n{error_msg}")
 
     def reset_temp_csv(self):
         if self.temp_csv_file is not None:
@@ -973,9 +1029,7 @@ class SensorMainWindow(QtWidgets.QMainWindow):
         self.curve_yaw.setData([], [])
         self.curve_temp.setData([], [])
         self.curve_ground_tilt.setData([], [])
-        self.plot_widget.autoRange()
-        self.ground_profile_widget.setXRange(0, 1, padding=0)
-        self.ground_profile_widget.setYRange(-30, 30)
+        self.update_plot_ranges()
         self.label_roll.setText("Roll: ---.--- °")
         self.label_pitch.setText("Pitch: ---.--- °")
         self.label_yaw.setText("Yaw: ---.--- °")
@@ -999,16 +1053,17 @@ class SensorMainWindow(QtWidgets.QMainWindow):
         return curve_path, slope_path
 
     def export_csv(self):
+        self.log_print("收到手动导出CSV请求")
         if self.temp_csv_rows == 0:
             self.log_print("无数据可导出", err=True)
             self.show_warning("导出提示", "当前还没有采集数据，无法导出CSV。")
             return
-        save_dir = self.make_save_dir("手动导出")
-        default_name = os.path.join(save_dir, "sensor_export.csv")
+        default_name = self.make_default_save_path("手动导出", "sensor_export.csv")
         path, _ = QtWidgets.QFileDialog.getSaveFileName(
             self, "保存导出数据", default_name, "CSV表格文件(*.csv)"
         )
         if not path:
+            self.log_print("已取消手动导出CSV")
             return
         self.save_csv_async(
             path,
@@ -1018,6 +1073,7 @@ class SensorMainWindow(QtWidgets.QMainWindow):
         )
 
     def save_plot_img(self):
+        self.log_print("收到截图图像保存请求")
         save_dir = self.make_save_dir("截图图像")
         try:
             curve_path, slope_path = self.save_display_images(save_dir)
@@ -1031,6 +1087,7 @@ class SensorMainWindow(QtWidgets.QMainWindow):
             self.show_warning("保存失败", f"图像截图保存失败：\n{str(e)}")
 
     def export_data_and_image(self):
+        self.log_print("收到导出数据和图像请求")
         if self.temp_csv_rows == 0:
             self.log_print("无数据可导出", err=True)
             self.show_warning("导出提示", "当前还没有采集数据，无法导出数据和图像。")
