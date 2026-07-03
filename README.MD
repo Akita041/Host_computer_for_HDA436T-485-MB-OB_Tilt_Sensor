@@ -23,8 +23,7 @@ HDA436T是用于 HDA436T-485-MB-OB 动态倾角传感器的 Python 上位机。�
 - 航向角清零：写入寄存器 `0x0015`。
 
 ## 环境依赖
-
-建议使用 Python 3.10 及以上版本。
+构建环境固定使用的Python版本为3.10.13。其他版本理论上也可以运行，但是未测试，请自己尝试。
 
 ```bash
 pip install -r requirements.txt

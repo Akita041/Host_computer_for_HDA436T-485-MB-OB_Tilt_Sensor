@@ -9,6 +9,7 @@ from fnmatch import fnmatch
 
 APP_NAME = "HDA436T-485-MB-OB"
 DEFAULT_VERSION = "0.1.0"
+REQUIRED_PYTHON_VERSION = (3, 10, 13)
 ICON_SIZES = [(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)]
 
 EXCLUDE_MODULES = [
@@ -49,6 +50,18 @@ RUNTIME_DLL_PATTERNS = [
     "libjpeg*.dll",
     "Qt5*_conda.dll",
 ]
+
+
+def check_python_version():
+    current = sys.version_info[:3]
+    if current != REQUIRED_PYTHON_VERSION:
+        required_text = ".".join(str(part) for part in REQUIRED_PYTHON_VERSION)
+        current_text = ".".join(str(part) for part in current)
+        raise RuntimeError(
+            f"Build requires Python {required_text}, current Python is {current_text}. "
+            "Please create and use the verified build environment: "
+            f"conda create -n hda436t_build python={required_text} -y"
+        )
 
 
 def ensure_icon_ico(project_dir):
@@ -131,6 +144,7 @@ def move_versioned_dist(project_dir, version):
 
 
 def main():
+    check_python_version()
     project_dir = os.path.dirname(os.path.abspath(__file__))
     version = read_version(project_dir)
     src_dir = os.path.join(project_dir, "src")
