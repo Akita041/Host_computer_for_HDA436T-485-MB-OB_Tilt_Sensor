@@ -22,18 +22,6 @@ HDA436T是用于 HDA436T-485-MB-OB 动态倾角传感器的 Python 上位机。�
 - 设置自动输出频率：写入寄存器 `0x0013`，支持查询、5Hz、10Hz、20Hz、25Hz、50Hz、100Hz。
 - 航向角清零：写入寄存器 `0x0015`。
 
-## 目录结构
-
-```text
-HDA436T_Gui/
-├─ hda436t.py          主程序
-├─ requirements.txt    Python 依赖列表
-├─ simple_test/             早期测试版本
-├─ icon/               程序图标
-├─ data/               数据保存目录
-└─ 参考/               HDA436T/HDA437T 手册
-```
-
 ## 环境依赖
 
 建议使用 Python 3.10 及以上版本。
@@ -42,23 +30,45 @@ HDA436T_Gui/
 pip install -r requirements.txt
 ```
 
-`requirements.txt` 当前包含：
-
-- `pyserial`：串口通信与串口枚举
-- `crcmod`：Modbus CRC16 校验
-- `pyqtgraph`：实时曲线绘制
-- `PyQt5`：GUI 界面
-- `matplotlib`：3D 姿态显示
-- `numpy`：姿态矩阵计算
-
 ## 运行
+方式一：直接运行主程序。
 
 ```bash
-python hda436t.py
+python run_hda436t.py
 ```
 
-## 使用步骤
+方式二：直接运行 `src` 里的主程序。
 
+```bash
+python src/hda436t_app/main.py
+```
+
+方式三：按包入口运行。
+
+```bat
+set PYTHONPATH=src
+python -m hda436t_app
+```
+
+## 构建 exe
+
+执行构建：
+
+```bash
+python build_exe.py
+```
+
+构建完成后，完整压缩包位于，使用时候请完整解压：
+```text
+release/HDA436T-485-MB-OB_v版本号.zip
+```
+清理构建产物：
+```bat
+clean.bat
+```
+会删除 `build/`、`dist/`、`release/`、`*.spec` 和 Python 缓存文件。
+
+## 使用步骤
 1. 将 HDA436T 通过 RS485 转 USB 接入电脑。
 2. 打开软件，点击“刷新串口”，选择对应串口。
 3. 设置当前传感器的波特率、地址和校验格式。Modbus 版本出厂常用参数为 `9600, 8E1, 地址1`，以实际设备标签或手册为准。
@@ -67,14 +77,11 @@ python hda436t.py
 6. 使用“自动存CSV”“手动导出CSV”“截图图像”或“导出数据+图像”保存数据。
 
 ## 保存规则
-
 保存目录以点击动作发生时的时间命名：
-
 - 自动保存：`data/YYYY-MM-DD-HH-MM-SS-自动保存/sensor_auto_log.csv`
 - 手动导出：默认路径为 `data/YYYY-MM-DD-HH-MM-SS-手动导出/sensor_export.csv`，后台保存全量采集数据
 - 图像截图：默认路径为 `data/YYYY-MM-DD-HH-MM-SS-截图图像/姿态曲线.png` 和 `地面平整度.png`
 - 数据和图像一起导出：`data/YYYY-MM-DD-HH-MM-SS-数据图像导出/sensor_export.csv`、`姿态曲线.png` 和 `地面平整度.png`
-
 如果同一秒内重复保存，目录名会自动追加序号，避免覆盖。
 
 ## Modbus 功能说明

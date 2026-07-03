@@ -14,8 +14,29 @@ import serial.tools.list_ports
 from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg as FigureCanvas
 from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
 
-APP_DIR = os.path.dirname(os.path.abspath(__file__))
-DATA_ROOT = os.path.join(APP_DIR, "data")
+PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__))
+APP_DIR = os.path.dirname(os.path.dirname(PACKAGE_DIR))
+QtSignal = getattr(QtCore, "pyqtSignal", None) or getattr(QtCore, "Signal")
+QtSlot = getattr(QtCore, "pyqtSlot", None) or getattr(QtCore, "Slot")
+
+
+def resource_path(*parts):
+    if getattr(sys, "frozen", False):
+        base_dir = getattr(sys, "_MEIPASS", os.path.dirname(sys.executable))
+    else:
+        base_dir = APP_DIR
+    return os.path.join(base_dir, *parts)
+
+
+def runtime_path(*parts):
+    if getattr(sys, "frozen", False):
+        base_dir = os.path.dirname(sys.executable)
+    else:
+        base_dir = APP_DIR
+    return os.path.join(base_dir, *parts)
+
+
+DATA_ROOT = runtime_path("data")
 
 BAUDRATE_CODES = {
     4800: 0xA0,
@@ -341,8 +362,8 @@ def calc_signed_ground_tilt(roll, pitch):
 
 
 class CsvExportWorker(QtCore.QObject):
-    finished = QtCore.pyqtSignal(str, int)
-    failed = QtCore.pyqtSignal(str)
+    finished = QtSignal(str, int)
+    failed = QtSignal(str)
 
     def __init__(self, path, source_path, byte_count, row_count):
         super().__init__()
@@ -351,7 +372,7 @@ class CsvExportWorker(QtCore.QObject):
         self.byte_count = byte_count
         self.row_count = row_count
 
-    @QtCore.pyqtSlot()
+    @QtSlot()
     def run(self):
         try:
             remaining = self.byte_count
@@ -369,13 +390,13 @@ class CsvExportWorker(QtCore.QObject):
 
 # ---------------------- PyQt上位机主窗口 ----------------------
 class SensorMainWindow(QtWidgets.QMainWindow):
-    csv_export_finished = QtCore.pyqtSignal(object, str, int)
-    csv_export_failed = QtCore.pyqtSignal(object, str)
+    csv_export_finished = QtSignal(object, str, int)
+    csv_export_failed = QtSignal(object, str)
 
     def __init__(self):
         super().__init__()
         # 窗口图标
-        icon_path = os.path.join(APP_DIR, "icon", "icon.png")
+        icon_path = resource_path("icon", "icon.png")
         if os.path.exists(icon_path):
             self.setWindowIcon(QtGui.QIcon(icon_path))
         self.setWindowTitle("HDA436T-485-MB-OB")
@@ -962,7 +983,7 @@ class SensorMainWindow(QtWidgets.QMainWindow):
         self.log_print(f"开始后台保存CSV：{path}，共 {row_count} 条")
         return True
 
-    @QtCore.pyqtSlot(object, str, int)
+    @QtSlot(object, str, int)
     def on_csv_export_finished(self, job, saved_path, row_count):
         thread = job.get("thread")
         self.log_print(f"CSV异步保存成功：{saved_path}，共 {row_count} 条")
@@ -975,7 +996,7 @@ class SensorMainWindow(QtWidgets.QMainWindow):
             thread.quit()
         self.show_info(job["success_title"], job["success_message"](saved_path, row_count))
 
-    @QtCore.pyqtSlot(object, str)
+    @QtSlot(object, str)
     def on_csv_export_failed(self, job, error_msg):
         thread = job.get("thread")
         self.log_print(f"CSV异步保存失败:{error_msg}", err=True)
@@ -1129,8 +1150,12 @@ class SensorMainWindow(QtWidgets.QMainWindow):
         plt.close("all")
         event.accept()
 
-if __name__ == "__main__":
+def main():
     app = QtWidgets.QApplication(sys.argv)
     win = SensorMainWindow()
     win.show()
-    sys.exit(app.exec_())
+    return app.exec_()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

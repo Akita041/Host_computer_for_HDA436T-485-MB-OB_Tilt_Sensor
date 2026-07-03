@@ -4,3 +4,4 @@ pyqtgraph
 PyQt5
 matplotlib
 numpy
+pyinstaller
